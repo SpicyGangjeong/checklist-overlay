@@ -12,7 +12,7 @@
 3. 트레이 아이콘을 우클릭하고 `에이전트 연결`에서 쓰는 에이전트의 명령을 복사해 터미널에서 실행합니다.
 4. 에이전트를 새로 시작하고 "체크리스트를 오버레이에 띄워 줘"라고 합니다.
 
-앱이 꺼져 있어도 에이전트가 연결할 때 저절로 켜집니다.
+앱이 꺼져 있어도 에이전트가 체크리스트 도구를 쓸 때 저절로 켜집니다. 세션을 열어 연결만 할 때는 켜지지 않습니다.
 
 ## 단축키
 
@@ -116,14 +116,14 @@ Invoke-RestMethod http://127.0.0.1:47800/api/lists -Method Post -Headers $h -Con
 
 ## 빌드
 
-Windows (Visual Studio의 C++ 도구와 CMake. 이 방법은 아직 시험하지 못했습니다)
+Windows (Visual Studio의 C++ 도구와 CMake. 1.0.2부터 배포하는 exe는 이렇게 만듭니다)
 
 ```
 cmake -B build
 cmake --build build --config Release
 ```
 
-Linux에서 Windows용으로 (mingw-w64. 배포한 exe는 이렇게 만들었습니다)
+Linux에서 Windows용으로 (mingw-w64. 1.0.1까지 배포한 exe는 이렇게 만들었습니다)
 
 ```
 cmake -B build -DCMAKE_TOOLCHAIN_FILE=mingw-w64.cmake

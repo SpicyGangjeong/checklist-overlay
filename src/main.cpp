@@ -178,20 +178,28 @@ static int run_stdio() {
     DWORD n;
     while (p < s.size() && WriteFile(out, s.data() + p, (DWORD)(s.size() - p), &n, nullptr)) p += n;
   };
+  // 에이전트는 체크리스트를 쓰지 않아도 세션마다 연결한다. 그때마다 창이 뜨지 않도록
+  // 연결과 도구 목록은 여기서 답하고, 도구를 부를 때만 앱을 켠다. 빈 목록은 도구 호출이 아니면 쓰이지 않는다.
+  cl::Store none{std::filesystem::path()};
   auto handle = [&](const std::string& line) {
+    json m = json::parse(line, nullptr, false);
+    if (!m.is_object() || !m.contains("method") || m["method"] != "tools/call") {
+      auto local = cl::handle_mcp(none, line, nullptr);
+      if (!local.body.empty()) write(local.body);
+      return;
+    }
     cl::Reply r;
     bool sent = c.token.size() && cl::post_stdio(c.port, c.token, line, r);
     if (!sent || r.http == 401) sent = ensure_app(c) && cl::post_stdio(c.port, c.token, line, r);
     if (sent && r.http == 202) return;
     if (sent && r.http != 401 && !r.body.empty()) return write(r.body);
-    json m = json::parse(line, nullptr, false);
-    if (m.is_object() && m.contains("id"))
+    if (m.contains("id"))
       write(cl::dump({{"jsonrpc", "2.0"}, {"id", m["id"]}, {"error", {{"code", -32603}, {"message", "ChecklistOverlay app is not reachable"}}}}));
   };
   std::string buf;
   char b[8192];
   DWORD n;
-  ensure_app(c);
+  c.load();
   while (ReadFile(in, b, sizeof b, &n, nullptr) && n) {
     buf.append(b, n);
     for (size_t p; (p = buf.find('\n')) != std::string::npos;) {

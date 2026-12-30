@@ -13,7 +13,7 @@
 namespace cl {
 using json = nlohmann::ordered_json;
 inline constexpr const char* kName = "ChecklistOverlay";
-inline constexpr const char* kVersion = "1.0.1";
+inline constexpr const char* kVersion = "1.0.2";
 inline constexpr int kDefaultPort = 47800;
 
 // status: pending | ok | problem | skipped
