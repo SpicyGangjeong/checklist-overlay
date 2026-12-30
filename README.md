@@ -92,12 +92,14 @@ $b = '{"title":"화면 확인","items":[{"title":"저장 버튼","expect":"완�
 Invoke-RestMethod http://127.0.0.1:47800/api/lists -Method Post -Headers $h -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($b))
 ```
 
-## 자동 업데이트
+## 내려받기와 자동 업데이트
 
-켠 뒤 5초, 그 뒤로는 6시간마다 GitHub 최신 릴리즈의 `latest.json`을 읽어 지금 exe의 SHA-256과 비교합니다. 다르면 새 exe를 받아 해시를 확인하고 교체한 뒤 다시 켭니다.
+최신 exe는 [`release` 브랜치](https://github.com/SpicyGangjeong/checklist-overlay/tree/release)의 버전 폴더에 있습니다.
+
+켠 뒤 5초, 그 뒤로는 6시간마다 이 저장소 `release` 브랜치의 `latest.json`을 읽어 지금 exe의 SHA-256과 비교합니다. 다르면 새 exe를 받아 해시를 확인하고 교체한 뒤 다시 켭니다.
 
 - 조작 상태이거나 메모를 쓰는 중이면 고정 상태가 될 때까지 기다립니다. 보던 목록과 항목은 그대로 이어집니다.
-- 직접 빌드한 exe도 해시가 다르므로 릴리즈 버전으로 바뀝니다. 원하지 않으면 트레이 메뉴의 `업데이트`에서 `자동으로 업데이트`를 끕니다.
+- 직접 빌드한 exe도 해시가 다르므로 배포 버전으로 바뀝니다. 원하지 않으면 트레이 메뉴의 `업데이트`에서 `자동으로 업데이트`를 끕니다.
 - 같은 메뉴에서 지금 버전과 마지막 결과를 보고 바로 확인할 수 있습니다.
 
 ## 저장과 보안

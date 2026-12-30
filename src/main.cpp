@@ -95,7 +95,7 @@ struct Config {
   bool placed = false, bottom = true;  // bottom: 창 높이가 바뀔 때 아래쪽 끝을 고정
   int x = 0, y = 0;
   bool auto_update = true;
-  std::string update_url = upd::kReleases;
+  std::string update_url = upd::kSource;
   std::string list;  // 다시 켰을 때 이어서 볼 목록과 항목
   int item = 0;
 
@@ -137,7 +137,7 @@ struct Config {
   }
   bool save() const {
     json j{{"port", port}, {"token", token}, {"opacity", opacity}, {"auto_update", auto_update}, {"list", list}, {"item", item}};
-    if (update_url != upd::kReleases) j["update_url"] = update_url;
+    if (update_url != upd::kSource) j["update_url"] = update_url;
     if (placed) j["position"] = {{"x", x}, {"y", y}, {"bottom", bottom}};
     for (int i = 0; i < K_COUNT; i++) j["hotkeys"][kKeys[i].key] = {{"mod", keys[i].mod}, {"vk", keys[i].vk}};
     return cl::write_atomic(file, cl::dump(j, 2));

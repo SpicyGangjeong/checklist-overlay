@@ -73,13 +73,13 @@ std::string sha256(const fs::path& file) {
   return s;
 }
 
-Result check(const fs::path& work, const std::string& releases, const fs::path& exe) {
+Result check(const fs::path& work, const std::string& source, const fs::path& exe) {
   Result r;
   auto fail = [&](const wchar_t* e) { r.kind = Result::Failed; r.error = e; return r; };
   std::error_code ec;
   fs::create_directories(work, ec);
   auto info = work / L"latest.json";
-  if (!download(releases + "/latest/download/latest.json", info, kMaxInfo)) return fail(L"배포 정보를 받지 못했습니다. 인터넷 연결을 확인해 주세요");
+  if (!download(source + "/latest.json", info, kMaxInfo)) return fail(L"배포 정보를 받지 못했습니다. 인터넷 연결을 확인해 주세요");
   std::string want;
   {
     std::ifstream f(info, std::ios::binary);
@@ -95,8 +95,9 @@ Result check(const fs::path& work, const std::string& releases, const fs::path& 
   if (mine.empty()) return fail(L"실행 파일을 읽지 못했습니다");
   if (mine == want) { r.kind = Result::Latest; return r; }
 
+  // 버전마다 경로가 달라서 GitHub 캐시 때문에 예전 exe를 받는 일이 없다
   r.file = work / L"ChecklistOverlay.new.exe";
-  if (!download(releases + "/download/v" + r.version + "/ChecklistOverlay.exe", r.file, kMaxExe)) {
+  if (!download(source + "/v" + r.version + "/ChecklistOverlay.exe", r.file, kMaxExe)) {
     fs::remove(r.file, ec);
     return fail(L"새 버전을 받지 못했습니다");
   }
