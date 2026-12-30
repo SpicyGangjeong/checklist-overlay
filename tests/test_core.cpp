@@ -62,9 +62,9 @@ int main(int argc, char** argv) {
   { std::ofstream(file) << "{깨짐"; Store s(file); CHECK(s.snapshot().empty()); CHECK(!s.load_warning().empty());
     int kept = 0; for (auto& e : std::filesystem::directory_iterator(dir)) kept += e.path().string().find("broken") != std::string::npos; CHECK(kept == 1); }
 
-  auto v = parse_markdown("> **1. 합친 뒤 (505)**\r\n> [ ] 일섬: `Miss`가 뜸: 확인\r\n\n2. 504 화면\n\n- [ ] 앞면\n- [x] 상세: 0.25초\n- 그냥 글머리\n* [] 빈칸\n");
-  CHECK(v.size() == 4); CHECK(v[0].group == "합친 뒤 (505)"); CHECK(v[0].title == "일섬"); CHECK(v[0].expect == "Miss가 뜸: 확인");
-  CHECK(v[1].group == "504 화면" && v[1].expect.empty()); CHECK(v[2].status == "ok"); CHECK(v[3].group == "504 화면" && v[3].title == "빈칸");
+  auto v = parse_markdown("> **1. 합친 뒤 (2차)**\r\n> [ ] 저장: `완료`가 뜸: 확인\r\n\n2. 설정 화면\n\n- [ ] 앞면\n- [x] 상세: 한 줄\n- 그냥 글머리\n* [] 빈칸\n");
+  CHECK(v.size() == 4); CHECK(v[0].group == "합친 뒤 (2차)"); CHECK(v[0].title == "저장"); CHECK(v[0].expect == "완료가 뜸: 확인");
+  CHECK(v[1].group == "설정 화면" && v[1].expect.empty()); CHECK(v[2].status == "ok"); CHECK(v[3].group == "설정 화면" && v[3].title == "빈칸");
   CHECK(parse_markdown("그냥 글").empty()); CHECK(parse_markdown("").empty()); CHECK(parse_markdown("- [ ] ").empty());
 
   Store s(dir / "b.json");

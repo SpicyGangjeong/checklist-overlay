@@ -14,13 +14,16 @@
 #include <cstdio>
 #include <fstream>
 #include <set>
+#include <thread>
 #include "core.hpp"
+#include "update.hpp"
 
 using cl::json;
 namespace fs = std::filesystem;
 
-enum { WM_APP_CHANGED = WM_APP + 1, WM_APP_SHOW, WM_APP_TRAY, WM_APP_COMMIT };
-enum { T_TOPMOST = 1, T_NOTICE };
+enum { WM_APP_CHANGED = WM_APP + 1, WM_APP_SHOW, WM_APP_TRAY, WM_APP_COMMIT, WM_APP_UPDATE };
+enum { T_TOPMOST = 1, T_NOTICE, T_UPDATE };
+static const UINT kFirstCheck = 5000, kCheckEvery = 6 * 60 * 60 * 1000;
 static const wchar_t kHostClass[] = L"ChecklistOverlayHost", kViewClass[] = L"ChecklistOverlayView";
 static HINSTANCE g_inst;
 
@@ -91,6 +94,10 @@ struct Config {
   int opacity = 84;
   bool placed = false, bottom = true;  // bottom: 창 높이가 바뀔 때 아래쪽 끝을 고정
   int x = 0, y = 0;
+  bool auto_update = true;
+  std::string update_url = upd::kReleases;
+  std::string list;  // 다시 켰을 때 이어서 볼 목록과 항목
+  int item = 0;
 
   static std::string new_token() {
     unsigned char b[24];
@@ -110,6 +117,10 @@ struct Config {
       if (port < 1 || port > 65535) port = cl::kDefaultPort;
       token = j.value("token", "");
       opacity = std::clamp(j.value("opacity", opacity), 40, 100);
+      auto_update = j.value("auto_update", true);
+      update_url = j.value("update_url", update_url);
+      list = j.value("list", "");
+      item = j.value("item", 0);
       if (j.contains("position")) {
         auto& p = j["position"];
         placed = true; x = p.value("x", 0); y = p.value("y", 0); bottom = p.value("bottom", true);
@@ -125,7 +136,8 @@ struct Config {
     return token.size() >= 32;
   }
   bool save() const {
-    json j{{"port", port}, {"token", token}, {"opacity", opacity}};
+    json j{{"port", port}, {"token", token}, {"opacity", opacity}, {"auto_update", auto_update}, {"list", list}, {"item", item}};
+    if (update_url != upd::kReleases) j["update_url"] = update_url;
     if (placed) j["position"] = {{"x", x}, {"y", y}, {"bottom", bottom}};
     for (int i = 0; i < K_COUNT; i++) j["hotkeys"][kKeys[i].key] = {{"mod", keys[i].mod}, {"vk", keys[i].vk}};
     return cl::write_atomic(file, cl::dump(j, 2));
@@ -193,7 +205,7 @@ static int run_stdio() {
 }
 
 // ---- 화면 ----
-enum Act { A_NONE, A_DRAG, A_TAB, A_ROW, A_MARK, A_NOTE, A_PASTE, A_COPY, A_ARCHIVE, A_PIN, A_OPACITY };
+enum Act { A_NONE, A_DRAG, A_TAB, A_ROW, A_MARK, A_NOTE, A_PASTE, A_COPY, A_ARCHIVE, A_PIN, A_OPACITY, A_QUIT };
 struct Hit { D2D1_RECT_F r; Act act; int arg = 0; };
 struct Undo { std::string list; int item; std::string status, at; };  // item 0은 보관 되돌리기
 
@@ -213,6 +225,7 @@ struct App {
   std::string cur;
   std::vector<Undo> undo;
   int sel = 0, now = 0;  // sel: 조작 상태에서 펼친 항목, now: 고정 상태에서 크게 보이는 항목
+  bool in_menu = false;
   bool ctl = false, visible = true, server_ok = false;
   std::set<int> dead_keys;
   std::wstring notice;
@@ -225,6 +238,9 @@ struct App {
   POINT drag_off{};
   std::string note_list;
   int note_item = 0;
+  bool checking = false, asked = false, told = false;  // asked: 사람이 메뉴에서 확인을 눌렀다
+  std::wstring update_state = L"아직 확인하지 않음";
+  upd::Result ready;
   UINT taskbar_msg = 0;
   NOTIFYICONDATAW nid{};
 
@@ -349,8 +365,16 @@ struct App {
     if (ctl) hit({0, 0, W, 34}, A_DRAG);
     // 조작 중에는 알림을 제목 자리에 띄운다. 줄을 새로 만들면 단추가 손 밑에서 움직인다
     bool note = ctl && !notice.empty();
-    text(note ? notice : head, 12, y, W - 90, 0, note ? kWhite : kGray, true);
-    if (l) text(std::to_wstring(done) + L" / " + std::to_wstring(n), W - 82, y, 70, 0, kGray, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(note ? notice : head, 12, y, W - (ctl ? 122 : 90), 0, note ? kWhite : kGray, true);
+    if (l) text(std::to_wstring(done) + L" / " + std::to_wstring(n), W - (ctl ? 110 : 82), y, 70, 0, kGray, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    if (ctl) {  // 끄기. 표시한 내용은 그때그때 저장되므로 바로 끈다
+      hit({W - 34, 1, W - 1, 32}, A_QUIT);
+      if (paint) {
+        color(kWhite);
+        rt->DrawLine({W - 22, 12}, {W - 13, 21}, brush, 1.3f);
+        rt->DrawLine({W - 13, 12}, {W - 22, 21}, brush, 1.3f);
+      }
+    }
     y += 22;
     if (!ctl) y = pinned(l, y);
     else {
@@ -730,6 +754,7 @@ struct App {
         }
         break;
       case A_PIN: return set_ctl(false);
+      case A_QUIT: PostMessageW(host, WM_CLOSE, 0, 0); return;
       default: return;
     }
     draw();
@@ -750,6 +775,50 @@ struct App {
     if (save) store->set_note(note_list, note_item, utf8(s));
     refresh(false);
   }
+
+  // ---- 자동 업데이트 ----
+  void check_update(bool by_user) {
+    asked = asked || by_user;
+    if (by_user) { say(L"업데이트를 확인하고 있습니다"); draw(); }
+    if (checking || ready.kind == upd::Result::Ready) return;
+    checking = true;
+    HWND h = host;
+    auto work = cfg.file.parent_path() / L"update";
+    std::thread([h, work, repo = cfg.update_url] {
+      auto* r = new upd::Result;
+      try { *r = upd::check(work, repo, exe_path()); }
+      catch (const std::exception&) { r->kind = upd::Result::Failed; r->error = L"업데이트를 확인하지 못했습니다"; }
+      if (!PostMessageW(h, WM_APP_UPDATE, 0, (LPARAM)r)) delete r;
+    }).detach();
+  }
+  void on_update(upd::Result r) {
+    checking = false;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t b[16];
+    swprintf(b, 16, L"%02d:%02d", t.wHour, t.wMinute);
+    if (r.kind == upd::Result::Ready) { ready = std::move(r); update_state = wide(ready.version) + L" 설치 대기 중"; return try_install(); }
+    bool ok = r.kind == upd::Result::Latest;
+    update_state = ok ? std::wstring(L"최신 버전 (") + b + L" 확인)" : r.error;
+    // 저절로 확인하다 실패한 것은 한 번만 알린다. 이유는 트레이 메뉴에 남는다
+    if (asked || (!ok && !told)) { say(ok ? L"최신 버전입니다" : L"업데이트 실패: " + r.error); draw(); }
+    told = told || !ok;
+    asked = false;
+  }
+  // 창을 조작하거나 글을 쓰는 중에는 다시 켜지 않고 고정 상태가 될 때까지 기다린다
+  void try_install() {
+    if (ready.kind != upd::Result::Ready || ctl || note_wnd || keys_wnd || in_menu || drag != A_NONE) return;
+    remember_place();
+    cfg.save();
+    std::wstring e;
+    if (upd::install(ready.file, exe_path(), e)) { DestroyWindow(host); return; }
+    ready = {};
+    update_state = e;
+    if (!told || asked) { say(e); draw(); }
+    told = true;
+    asked = false;
+  }
+  void remember_place() { cfg.list = cur; cfg.item = now; }
 
   // ---- 단축키 ----
   void register_keys(bool on) {
@@ -789,8 +858,8 @@ struct App {
     return RegGetValueW(HKEY_CURRENT_USER, key, L"ChecklistOverlay", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
   }
   void menu() {
-    enum { M_CTL = 1, M_SHOW, M_KEYS, M_CODEX, M_CLAUDE, M_JSON, M_HTTP, M_AUTO, M_FOLDER, M_QUIT, M_RESTORE = 100 };
-    HMENU m = CreatePopupMenu(), c = CreatePopupMenu(), r = CreatePopupMenu();
+    enum { M_CTL = 1, M_SHOW, M_KEYS, M_CODEX, M_CLAUDE, M_JSON, M_HTTP, M_AUTO, M_FOLDER, M_QUIT, M_UPDATE, M_UPDATE_AUTO, M_RESTORE = 100 };
+    HMENU m = CreatePopupMenu(), c = CreatePopupMenu(), r = CreatePopupMenu(), u = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, M_CTL, ctl ? L"고정하기" : L"조작하기");
     AppendMenuW(m, MF_STRING, M_SHOW, visible ? L"오버레이 숨기기" : L"오버레이 보이기");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -810,13 +879,19 @@ struct App {
     AppendMenuW(m, MF_POPUP | (ids.empty() ? MF_GRAYED : 0), (UINT_PTR)r, L"보관한 목록 다시 열기");
     AppendMenuW(m, MF_STRING, M_KEYS, L"단축키 바꾸기...");
     AppendMenuW(m, MF_STRING | (autostart() ? MF_CHECKED : 0), M_AUTO, L"Windows 시작할 때 실행");
+    AppendMenuW(u, MF_STRING | MF_GRAYED, 0, (L"현재 " + wide(cl::kVersion) + L", " + update_state).c_str());
+    AppendMenuW(u, MF_STRING, M_UPDATE, L"지금 확인");
+    AppendMenuW(u, MF_STRING | (cfg.auto_update ? MF_CHECKED : 0), M_UPDATE_AUTO, L"자동으로 업데이트");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)u, L"업데이트");
     AppendMenuW(m, MF_STRING, M_FOLDER, L"저장 폴더 열기");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, M_QUIT, L"종료");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(host);
+    in_menu = true;
     int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, host, nullptr);
+    in_menu = false;
     PostMessageW(host, WM_NULL, 0, 0);
     DestroyMenu(m);
     if (id != M_KEYS && id != M_FOLDER) return_focus();
@@ -840,6 +915,8 @@ struct App {
       }
       case M_AUTO: autostart(!autostart()); break;
       case M_FOLDER: ShellExecuteW(nullptr, L"open", cfg.file.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+      case M_UPDATE: check_update(true); break;
+      case M_UPDATE_AUTO: cfg.auto_update = !cfg.auto_update; cfg.save(); if (cfg.auto_update) check_update(true); break;
       case M_QUIT: DestroyWindow(host); break;
       default:
         if (id >= M_RESTORE && id < M_RESTORE + (int)ids.size()) {
@@ -1053,6 +1130,11 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_HOTKEY: g.on_hotkey((int)w - 1); return 0;
     case WM_APP_CHANGED: g.refresh(w == 0); return 0;
+    case WM_APP_UPDATE: {
+      std::unique_ptr<upd::Result> r((upd::Result*)l);
+      g.on_update(std::move(*r));
+      return 0;
+    }
     case WM_APP_SHOW: g.show(true); g.set_ctl(true); return 0;
     case WM_APP_TRAY:
       if (l == WM_LBUTTONUP) { g.set_ctl(!g.ctl); g.return_focus(); }
@@ -1060,7 +1142,8 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case WM_TIMER:
       if (w == T_NOTICE) { KillTimer(h, T_NOTICE); g.notice.clear(); g.draw(); }
-      if (w == T_TOPMOST) g.remember_app();
+      if (w == T_UPDATE) { SetTimer(h, T_UPDATE, kCheckEvery, nullptr); if (g.cfg.auto_update) g.check_update(false); return 0; }
+      if (w == T_TOPMOST) { g.remember_app(); g.try_install(); if (g.ready.kind == upd::Result::Ready) return 0; }
       if (w == T_TOPMOST && g.visible && !g.note_wnd) SetWindowPos(g.view, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
       return 0;
     case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: g.draw(); return 0;
@@ -1076,7 +1159,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
   if (wcsstr(cmd, L"mcp-stdio")) return run_stdio();  // --mcp-stdio도 받는다
 
   HANDLE once = CreateMutexW(nullptr, TRUE, L"Local\\ChecklistOverlay");
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {  // 이미 떠 있으면 그 창을 조작 상태로 연다
+  bool exists = GetLastError() == ERROR_ALREADY_EXISTS, updated = wcsstr(cmd, L"--updated") != nullptr;
+  // 업데이트로 다시 켜진 것이면 이전 버전이 꺼지기를 기다린다
+  if (exists && updated) { DWORD w = WaitForSingleObject(once, 15000); exists = w != WAIT_OBJECT_0 && w != WAIT_ABANDONED; }
+  if (exists) {  // 이미 떠 있으면 그 창을 조작 상태로 연다
     if (HWND w = FindWindowW(kHostClass, nullptr)) PostMessageW(w, WM_APP_SHOW, 0, 0);
     return 0;
   }
@@ -1128,8 +1214,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
   g.tray(true);
   if (auto w = g.store->load_warning(); !w.empty()) g.say(wide(w));
   for (auto& l : g.store->snapshot()) g.known.insert(l.id);
+  g.cur = g.cfg.list;
+  g.now = g.cfg.item;
+  if (updated) g.say(wide(cl::kVersion) + L" 버전으로 업데이트했습니다");
   g.refresh(false);
   g.show(true);
+  upd::clean_old(exe_path());
+  SetTimer(g.host, T_UPDATE, kFirstCheck, nullptr);
   SetTimer(g.host, T_TOPMOST, 1000, nullptr);
 
   MSG m;
@@ -1141,6 +1232,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
   g.tray(false);
   g.register_keys(false);
   g.server->stop();
+  g.remember_place();
   g.cfg.save();
   CloseHandle(once);
   return 0;

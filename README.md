@@ -28,6 +28,7 @@
 
 - **고정:** 클릭이 창을 통과해 뒤 프로그램으로 갑니다.
 - **조작:** 버튼, 메모, 목록 전환, 붙여넣기, 결과 복사, 보관을 쓰고 제목 줄을 끌어 옮깁니다.
+- **끄기:** 조작 상태에서 오른쪽 위 X를 누르거나 트레이 메뉴의 `종료`를 누릅니다. 표시한 내용은 저장되어 있습니다.
 - **붙여넣기:** 채팅의 `- [ ] 할 일: 정상 기준` 목록을 복사한 뒤 누르면 목록이 됩니다. 에이전트 연결이 없어도 됩니다.
 
 ## 에이전트 연결
@@ -87,13 +88,21 @@ title에는 볼 곳이나 할 일, expect에는 정상일 때 보이는 것을 �
 
 ```powershell
 $h = @{ Authorization = "Bearer 토큰" }
-$b = '{"title":"화면 확인","items":[{"title":"일섬 상세","expect":"0.25초가 나옴"}]}'
+$b = '{"title":"화면 확인","items":[{"title":"저장 버튼","expect":"완료 안내가 나옴"}]}'
 Invoke-RestMethod http://127.0.0.1:47800/api/lists -Method Post -Headers $h -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($b))
 ```
 
+## 자동 업데이트
+
+켠 뒤 5초, 그 뒤로는 6시간마다 GitHub 최신 릴리즈의 `latest.json`을 읽어 지금 exe의 SHA-256과 비교합니다. 다르면 새 exe를 받아 해시를 확인하고 교체한 뒤 다시 켭니다.
+
+- 조작 상태이거나 메모를 쓰는 중이면 고정 상태가 될 때까지 기다립니다. 보던 목록과 항목은 그대로 이어집니다.
+- 직접 빌드한 exe도 해시가 다르므로 릴리즈 버전으로 바뀝니다. 원하지 않으면 트레이 메뉴의 `업데이트`에서 `자동으로 업데이트`를 끕니다.
+- 같은 메뉴에서 지금 버전과 마지막 결과를 보고 바로 확인할 수 있습니다.
+
 ## 저장과 보안
 
-- `%LOCALAPPDATA%\ChecklistOverlay`에 `config.json`(설정, 토큰)과 `data.json`(목록)을 저장합니다. 외부로 보내는 것은 없습니다.
+- `%LOCALAPPDATA%\ChecklistOverlay`에 `config.json`(설정, 토큰)과 `data.json`(목록)을 저장합니다. 목록은 외부로 보내지 않습니다. 인터넷은 업데이트를 확인할 때만 씁니다.
 - 내 PC에서만 접속되고, 토큰이 없거나 웹페이지에서 온 요청은 거절합니다.
 - 포트가 겹치면 앱을 끄고 `config.json`의 `port`를 바꿉니다. HTTP로 연결한 에이전트는 주소도 바꿔야 합니다.
 
@@ -120,5 +129,6 @@ cmake --build build
 ```
 
 - `src/core.cpp`: 저장, MCP, REST. 화면과 무관하며 `tests/test_core.cpp`로 시험합니다.
+- `src/update.cpp`: 자동 업데이트
 - `src/main.cpp`: 창, 단축키, 트레이, stdio 중계
 - 라이브러리: cpp-httplib 0.72.0, nlohmann/json 3.12.0 (둘 다 MIT)
